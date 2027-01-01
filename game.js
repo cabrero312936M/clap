@@ -70,7 +70,7 @@ for (let k = 0; k < 6; k++) {
 let etat;
 function nouveauJoueur(p, i) {
   return { nom: p.nom, couleur: COULEURS_J[i], pos: "c", segs: [false, false, false, false, false, false],
-           tours: 1, bonnes: 0, ratees: 0, vues: 0, revoir: [], manques: [] };
+           tours: 1, bonnes: 0, ratees: 0, manques: [] };
 }
 function nouvelEtat(joueurs) {
   joueurs = joueurs && joueurs.length ? joueurs : [{ nom: "Joueur 1" }];
@@ -78,7 +78,7 @@ function nouvelEtat(joueurs) {
     joueurs: joueurs.map(nouveauJoueur), courant: 0,
     phase: "lancer", de: null,
     // les paquets continuent d'une partie à l'autre : on ne revoit une question qu'une fois le thème épuisé
-    paquets: (etat && etat.paquets) || {}, signature: signatureQuestions(), fini: false, gagnant: null,
+    paquets: (etat && etat.paquets) || {}, rates: (etat && etat.rates) || {}, signature: signatureQuestions(), fini: false, gagnant: null,
   };
 }
 const J = () => etat.joueurs[etat.courant];          // joueur dont c'est le tour
@@ -90,10 +90,11 @@ function charge() {
     const e = JSON.parse(localStorage.getItem(CLE));
     if (e && Array.isArray(e.joueurs) && e.joueurs.length && e.joueurs.every(j => NOEUDS[j.pos] && Array.isArray(j.segs))) {
       if (e.signature !== signatureQuestions()) {   // questions modifiées : les numéros ont pu bouger
-        e.paquets = {}; e.signature = signatureQuestions();
-        e.joueurs.forEach(j => { j.revoir = []; j.manques = []; });
+        e.paquets = {}; e.rates = {}; e.signature = signatureQuestions();
+        e.joueurs.forEach(j => { j.manques = []; });
       }
-      e.joueurs.forEach(j => { j.vues = j.vues || 0; j.revoir = j.revoir || []; j.manques = j.manques || []; });
+      e.joueurs.forEach(j => { j.manques = j.manques || []; });
+      e.paquets = e.paquets || {}; e.rates = e.rates || {};
       if (!(e.courant >= 0 && e.courant < e.joueurs.length)) e.courant = 0;
       if (e.phase !== "fin") e.phase = "lancer";  // on reprend toujours au lancer
       return e;
@@ -447,18 +448,19 @@ function choisitDestination(id) {
 /* ===================== questions ===================== */
 function melange(t) { for (let i = t.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [t[i], t[j]] = [t[j], t[i]]; } return t; }
 
+// une question ratée repasse en fin de paquet : elle revient quand les autres du thème sont passées.
+// Une seule fois par tour de paquet ; sinon (ou s'il ne reste presque plus de cartes) elle attend la fin du paquet suivant.
+function remetEnFin(cle, idx) {
+  const p = etat.paquets[cle] || (etat.paquets[cle] = []);
+  const r = etat.rates[cle] || (etat.rates[cle] = { remis: [], attente: [] });
+  if (p.length >= 10 && !r.remis.includes(idx)) { p.unshift(idx); r.remis.push(idx); }
+  else if (!r.attente.includes(idx)) r.attente.unshift(idx);
+}
+
 // hors ligne (ou « sans vidéo ») : on écarte les questions à extrait, elles restent dans le paquet
 function tireQuestion(k, sansVideo) {
   const possible = (i) => !(QUESTIONS[i].extrait && (sansVideo || navigator.onLine === false));
   const id = CATS[k].id;
-  const j = J();
-  // révision : une question ratée revient, au moins 3 questions plus tard
-  const r = j.revoir.findIndex(x => QUESTIONS[x.i] && QUESTIONS[x.i].cat === id && possible(x.i) && j.vues - x.vue >= 3);
-  if (r >= 0 && Math.random() < 0.6) {
-    const idx = j.revoir.splice(r, 1)[0].i;
-    sauve();
-    return { q: QUESTIONS[idx], idx, revision: true };
-  }
   const cle = id;
   let p = etat.paquets[cle];
   let remelange = false;
@@ -466,13 +468,16 @@ function tireQuestion(k, sansVideo) {
     const tous = QUESTIONS.map((q, i) => (q && q.cat === id ? i : -1)).filter(i => i >= 0);
     if (!tous.length) return { q: null };
     remelange = !!p;   // le paquet existait et a été épuisé
-    p = etat.paquets[cle] = melange(tous);
+    const fin = (etat.rates[cle] || { attente: [] }).attente;   // ratées du paquet précédent : tout au fond
+    p = etat.paquets[cle] = fin.concat(melange(tous.filter(i => !fin.includes(i))));
+    delete etat.rates[cle];
   }
   let der = p.length - 1;
   while (!possible(p[der])) der--;
   const idx = p.splice(der, 1)[0];
+  const revision = !!(etat.rates[cle] && etat.rates[cle].remis.includes(idx));
   sauve();
-  return { q: QUESTIONS[idx], idx, remelange };
+  return { q: QUESTIONS[idx], idx, remelange, revision };
 }
 
 function arrive(id) {
@@ -667,9 +672,8 @@ function resultat(bon, k, opts, idx) {
   const j = J();
   let nouveau = null;
   if (idx !== null && idx !== undefined) {
-    j.vues++;
     if (!bon) {
-      if (!j.revoir.some(x => x.i === idx)) j.revoir.push({ i: idx, vue: j.vues });
+      remetEnFin(CATS[k].id, idx);
       if (!j.manques.includes(idx)) j.manques.push(idx);
     }
   }
@@ -752,7 +756,7 @@ function regles() {
     <p>Sur un grand <b>médaillon</b>, une bonne réponse donne la <b>bobine</b> de sa couleur. Les cases 🎲 font rejouer.</p>
     <p>Avec les 6 bobines, revenez au centre (pas besoin du compte exact) pour une question finale : ${solo() ? "c'est gagné" : "le premier qui y répond juste gagne"}.</p>
     <p><b>Extraits vidéo</b> : touchez ▶, internet est nécessaire. Sans réseau, le jeu pose une question classique.</p>
-    <p>Touchez une photo pour l'<b>agrandir</b>. Les questions ratées reviennent parfois un peu plus tard.</p></div>
+    <p>Touchez une photo pour l'<b>agrandir</b>. Les questions ratées repassent <b>en fin de paquet</b>, après les autres questions du thème.</p></div>
     <div class="boutons"><button class="btn-carte discret" id="voir-credits">Crédits</button><button class="btn-carte" id="compris">Compris</button></div>`);
   contenu.querySelector("#voir-credits").onclick = credits;
   contenu.querySelector("#compris").onclick = () => { fermeCarte(); majAffichage(); };
