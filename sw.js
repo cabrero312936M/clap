@@ -1,7 +1,7 @@
 // Mode hors ligne : ne s'active qu'en HTTPS (GitHub Pages) ou sur localhost.
 // Fichiers du jeu : réseau d'abord, cache en secours. Images : cache d'abord (ils ne changent pas).
 // Changer VERSION à chaque mise en ligne ; changer IMAGES seulement si une image est remplacée.
-const VERSION = "clap-v4";
+const VERSION = "clap-v5";
 const IMAGES = "clap-images-v1";
 self.window = self;
 importScripts("photos.js");
